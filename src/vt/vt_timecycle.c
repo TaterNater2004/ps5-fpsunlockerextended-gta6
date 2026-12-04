@@ -89,6 +89,9 @@ void vt_sliders_defaults(struct vt_sliders *sl) {
     sl->no_vignette   = 0u;
     sl->no_grain      = 0u;
     sl->no_ca         = 0u;
+    sl->no_edge_dark  = 0u;
+    sl->local_exp_on  = 0u;
+    sl->local_exp_off = 0u;
 }
 
 void vt_sliders_from_preset(struct vt_sliders *sl, uint32_t preset_id) {
@@ -239,6 +242,9 @@ void vt_sliders_clamp(struct vt_sliders *sl) {
     sl->no_vignette   = sl->no_vignette ? 1u : 0u;
     sl->no_grain      = sl->no_grain ? 1u : 0u;
     sl->no_ca         = sl->no_ca ? 1u : 0u;
+    sl->no_edge_dark  = sl->no_edge_dark ? 1u : 0u;
+    sl->local_exp_on  = sl->local_exp_on ? 1u : 0u;
+    sl->local_exp_off = sl->local_exp_off ? 1u : 0u;
 }
 
 int vt_sliders_to_json(const struct vt_sliders *sl, char *buf, size_t cap) {
@@ -246,11 +252,13 @@ int vt_sliders_to_json(const struct vt_sliders *sl, char *buf, size_t cap) {
         "{\"saturation\":%.2f,\"exposure\":%.2f,\"bloom\":%.2f,\"neon_boost\":%.2f,"
         "\"black_level\":%.2f,\"hdr_white\":%.2f,"
         "\"lod_mult\":%.2f,\"far_clip_mult\":%.2f,"
-        "\"no_vignette\":%u,\"no_grain\":%u,\"no_ca\":%u}",
+        "\"no_vignette\":%u,\"no_grain\":%u,\"no_ca\":%u,"
+        "\"no_edge_dark\":%u,\"local_exp_on\":%u,\"local_exp_off\":%u}",
         (double)sl->saturation, (double)sl->exposure, (double)sl->bloom,
         (double)sl->neon_boost, (double)sl->black_level, (double)sl->hdr_white,
         (double)sl->lod_mult, (double)sl->far_clip_mult,
-        sl->no_vignette, sl->no_grain, sl->no_ca);
+        sl->no_vignette, sl->no_grain, sl->no_ca,
+        sl->no_edge_dark, sl->local_exp_on, sl->local_exp_off);
 }
 
 static void shm_push(struct vt_shm *shm, uint16_t idx, uint16_t mode, float val) {
@@ -382,6 +390,22 @@ void vt_build_shm(struct vt_shm *shm, uint32_t preset_id,
     if (sl->no_ca) {
         shm_push(shm, TC_CHROM_ABERRATION,  VT_MODE_SET, 0.0f);
         shm_push(shm, TC_CHROM_ABERRATION2, VT_MODE_SET, 0.0f);
+    }
+
+    if (sl->no_edge_dark) {
+        /* Same end state as the manual patch in issue #20: dynamic mults read 0
+         * (the game's own OFF modifier) and col_mults read 1.0 (their default). */
+        unsigned i;
+        for (i = 0; i < 3u; i++) {
+            shm_push(shm, (uint16_t)(TC_GRAD_DYN_MULT_TOP  + i), VT_MODE_SET, 0.0f);
+            shm_push(shm, (uint16_t)(TC_GRAD_DYN_MULT_LEFT + i), VT_MODE_SET, 0.0f);
+            shm_push(shm, (uint16_t)(TC_GRAD_COL_MULT_TOP  + i), VT_MODE_SET, 1.0f);
+        }
+    }
+    if (sl->local_exp_off) {
+        shm_push(shm, TC_POSTFX_LOCAL_EXPOSURE_EN, VT_MODE_SET, 0.0f);
+    } else if (sl->local_exp_on) {
+        shm_push(shm, TC_POSTFX_LOCAL_EXPOSURE_EN, VT_MODE_SET, 1.0f);
     }
 
     shm->enabled = (shm->count > 0u) ? 1u : 0u;

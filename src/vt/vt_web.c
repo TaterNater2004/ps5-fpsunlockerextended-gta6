@@ -129,6 +129,9 @@ static void slider_kv_cb(const char *k, const char *v, void *ctx) {
     else if (strcmp(k, "no_vignette") == 0)   sl->no_vignette = uv;
     else if (strcmp(k, "no_grain") == 0)      sl->no_grain = uv;
     else if (strcmp(k, "no_ca") == 0)         sl->no_ca = uv;
+    else if (strcmp(k, "no_edge_dark") == 0)  sl->no_edge_dark = uv;
+    else if (strcmp(k, "local_exp_on") == 0)  sl->local_exp_on = uv;
+    else if (strcmp(k, "local_exp_off") == 0) sl->local_exp_off = uv;
 }
 
 static void camera_kv_cb(const char *k, const char *v, void *ctx) {

@@ -28,10 +28,15 @@ enum vt_tc_idx {
     TC_POSTFX_SHIFT_COL_R       = 683,
     TC_POSTFX_SHIFT_COL_G       = 684,
     TC_POSTFX_SHIFT_COL_B       = 685,
+    /* postfx_grad_* gradient filter (the heavy top/side darkening), issue #20 */
+    TC_GRAD_COL_MULT_TOP        = 699,  /* 699..701 top, middle, bottom col_mult */
+    TC_GRAD_DYN_MULT_TOP        = 706,  /* 706..708 top, middle, bot dynamic_mult */
+    TC_GRAD_DYN_MULT_LEFT       = 728,  /* 728..730 left, center, right dynamic_mult */
     TC_POSTFX_VIGNETTE          = 741,
     TC_POSTFX_EXPOSURE          = 794,
     TC_POSTFX_EXPOSURE_MIN      = 796,
     TC_POSTFX_EXPOSURE_MAX      = 797,
+    TC_POSTFX_LOCAL_EXPOSURE_EN = 809,  /* postfx_local_exposure_enabled */
     TC_LENS_DIST_COEFF          = 820,
     TC_CHROM_ABERRATION         = 822,
     TC_CHROM_ABERRATION2        = 823,
@@ -105,6 +110,9 @@ struct vt_sliders {
     uint32_t no_vignette; /* 0/1 */
     uint32_t no_grain;    /* 0/1 */
     uint32_t no_ca;       /* 0/1 (chromatic aberration) */
+    uint32_t no_edge_dark;    /* 0/1: kill postfx_grad_* top/side darkening (EXPERIMENTAL) */
+    uint32_t local_exp_on;    /* 0/1: force postfx_local_exposure_enabled = 1 (EXPERIMENTAL) */
+    uint32_t local_exp_off;   /* 0/1: force postfx_local_exposure_enabled = 0 (wins over on) */
 };
 
 extern const uint8_t VT_TC_HOOK_ORIG[7];
