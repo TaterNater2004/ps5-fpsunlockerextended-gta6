@@ -44,6 +44,8 @@ struct vt_state {
     void                (*on_camera_update)(struct vt_state *st);
     void                (*on_lod_lock_update)(struct vt_state *st);
     void                (*on_config_save)(struct vt_state *st);
+    /* Returns 0 and a malloc'd CSV (caller frees) on success. */
+    int                 (*on_tc_dump)(struct vt_state *st, char **out, size_t *out_len);
 };
 
 int  vt_web_get_local_ip(char *buf, size_t cap);

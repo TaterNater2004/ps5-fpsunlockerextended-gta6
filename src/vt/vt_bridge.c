@@ -9,6 +9,7 @@
 #include "fg_runtime.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -151,6 +152,70 @@ static void push_drs_scale_to_game(struct vt_state *st, uint32_t pct) {
                    (const uint8_t *)&scale, sizeof(scale));
 }
 
+/* Read `len` bytes of game memory in small chunks. Returns 0 on success. */
+static int read_chunked(uint32_t pid, uint64_t addr, uint8_t *dst, size_t len) {
+    size_t off = 0;
+    while (off < len) {
+        uint32_t n = (len - off > 2048u) ? 2048u : (uint32_t)(len - off);
+        if (g_io.read_mem(pid, addr + off, dst + off, n) != 0) return -1;
+        off += n;
+    }
+    return 0;
+}
+
+#define VT_TC_DUMP_PATH "/data/vicetuner/tc_dump.csv"
+#define VT_TC_DUMP_CAP  (VT_TC_VAR_COUNT * 120u + 256u)
+
+/* Dumps the game's 1407-entry timecycle variable table plus both live value arrays
+ * as CSV (served at /tc_dump.csv and also saved to VT_TC_DUMP_PATH). */
+static int on_tc_dump_cb(struct vt_state *st, char **out, size_t *out_len) {
+    const uint32_t n = VT_TC_VAR_COUNT;
+    const size_t tlen = (size_t)n * VT_TC_TABLE_ENTRY;
+    uint8_t *table = (uint8_t *)malloc(tlen);
+    float   *upd   = (float *)malloc((size_t)n * sizeof(float));
+    float   *rend  = (float *)malloc((size_t)n * sizeof(float));
+    char    *csv   = (char *)malloc(VT_TC_DUMP_CAP);
+    int rc = -1;
+    uint32_t pid;
+    uint64_t base;
+
+    if (!table || !upd || !rend || !csv) goto done;
+    if (!st->game_attached || !g_io.read_mem) goto done;
+    pid  = (uint32_t)st->game_pid;
+    base = st->game_base;
+
+    if (read_chunked(pid, base + VT_TC_TABLE_RVA,  table, tlen) != 0 ||
+        read_chunked(pid, base + VT_TC_UPDATE_RVA, (uint8_t *)upd,  (size_t)n * sizeof(float)) != 0 ||
+        read_chunked(pid, base + VT_TC_RENDER_RVA, (uint8_t *)rend, (size_t)n * sizeof(float)) != 0) {
+        if (g_io.log_fn) g_io.log_fn("WARN", "vt: timecycle dump read failed");
+        goto done;
+    }
+
+    {
+        size_t len = vt_tc_format_csv(csv, VT_TC_DUMP_CAP, table, upd, rend, n);
+        if (len == 0) goto done;
+        {
+            FILE *f = fopen(VT_TC_DUMP_PATH, "w");
+            if (f) {
+                size_t wr = fwrite(csv, 1, len, f);
+                (void)wr;
+                fclose(f);
+            }
+        }
+        if (g_io.log_fn) g_io.log_fn("OK", "vt: timecycle dump %zu bytes -> %s", len, VT_TC_DUMP_PATH);
+        *out = csv;
+        *out_len = len;
+        csv = NULL;   /* ownership passes to the caller */
+        rc = 0;
+    }
+done:
+    free(table);
+    free(upd);
+    free(rend);
+    free(csv);
+    return rc;
+}
+
 static void on_config_save_cb(struct vt_state *st) {
     vt_config_save(&st->cfg, VT_CONFIG_PATH);
     push_fg_ctrl_to_game(st);
@@ -173,6 +238,7 @@ int vt_bridge_init(const struct vt_bridge_io *io, struct vt_config *out_cfg,
     g_st.on_camera_update   = on_camera_update_cb;
     g_st.on_lod_lock_update = on_lod_lock_update_cb;
     g_st.on_config_save     = on_config_save_cb;
+    g_st.on_tc_dump         = on_tc_dump_cb;
 
     if (vt_config_load(&g_st.cfg, VT_CONFIG_PATH) != 0) {
         if (vt_config_load(&g_st.cfg, VT_LEGACY_PATH) == 0) {

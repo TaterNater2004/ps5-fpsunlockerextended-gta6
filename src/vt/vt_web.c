@@ -93,6 +93,47 @@ static void send_response(int fd, const char *status, const char *ctype,
     if (body && body_len > 0) send_all(fd, body, body_len);
 }
 
+static void send_attachment(int fd, const char *ctype, const char *fname,
+                            const char *body, size_t body_len) {
+    char hdr[320];
+    int hlen = snprintf(hdr, sizeof(hdr),
+        "HTTP/1.1 200 OK\r\n"
+        "Content-Type: %s\r\n"
+        "Content-Disposition: attachment; filename=\"%s\"\r\n"
+        "Content-Length: %zu\r\n"
+        "Cache-Control: no-store\r\n"
+        "Connection: close\r\n\r\n",
+        ctype, fname, body_len);
+    if (hlen > 0) send_all(fd, hdr, (size_t)hlen);
+    if (body && body_len > 0) send_all(fd, body, body_len);
+}
+
+struct probe_req {
+    int      clear;
+    int      have_idx, have_val;
+    uint32_t idx;
+    uint32_t mode;
+    float    val;
+};
+
+static void probe_kv_cb(const char *k, const char *v, void *ctx) {
+    struct probe_req *pr = (struct probe_req *)ctx;
+    if (strcmp(k, "clear") == 0) {
+        pr->clear = (atoi(v) != 0);
+    } else if (strcmp(k, "idx") == 0) {
+        pr->idx = (uint32_t)strtoul(v, NULL, 0);   /* decimal or 0x hex */
+        pr->have_idx = 1;
+    } else if (strcmp(k, "mode") == 0) {
+        if      (strcmp(v, "set") == 0) pr->mode = VT_MODE_SET;
+        else if (strcmp(v, "mul") == 0) pr->mode = VT_MODE_MUL;
+        else if (strcmp(v, "add") == 0) pr->mode = VT_MODE_ADD;
+        else                            pr->mode = (uint32_t)strtoul(v, NULL, 10);
+    } else if (strcmp(k, "val") == 0) {
+        pr->val = (float)atof(v);
+        pr->have_val = 1;
+    }
+}
+
 static void send_ui_html(int fd) {
     send_response(fd, "200 OK", "text/html; charset=utf-8",
                   (const char *)VT_UI_HTML, sizeof(VT_UI_HTML));
@@ -221,6 +262,57 @@ static void handle_client(int cfd, struct vt_state *st) {
             st->hz120_active, st->fg_cave_conflict,
             st->title_id[0] ? st->title_id : "",
             cam_json, sl_json, cfg_json);
+        if (len > 0) {
+            if (len >= (int)sizeof(out)) len = (int)sizeof(out) - 1;
+            send_response(cfd, "200 OK", "application/json", out, (size_t)len);
+        }
+        return;
+    }
+
+    if (strcmp(method, "GET") == 0 && strcmp(path, "/tc_dump.csv") == 0) {
+        static const char fail_msg[] = "Dump failed. Is GTA VI running and attached?";
+        char *csv = NULL;
+        size_t csv_len = 0;
+        if (!st->on_tc_dump || st->on_tc_dump(st, &csv, &csv_len) != 0 || !csv) {
+            send_response(cfd, "503 Service Unavailable", "text/plain",
+                          fail_msg, sizeof(fail_msg) - 1);
+            return;
+        }
+        send_attachment(cfd, "text/csv", "tc_dump.csv", csv, csv_len);
+        free(csv);
+        return;
+    }
+
+    /* Live probe, GET so it can be typed into a phone's address bar:
+     *   /api/probe?idx=840&mode=mul&val=1.2     (mode = set | mul | add, default set)
+     *   /api/probe?clear=1                      (remove all probes)
+     *   /api/probe                              (list active probes) */
+    if (strcmp(method, "GET") == 0 && strncmp(path, "/api/probe", 10) == 0 &&
+        (path[10] == '\0' || path[10] == '?')) {
+        struct probe_req pr;
+        char pj[512], out[640];
+        const char *err = NULL;
+        memset(&pr, 0, sizeof(pr));
+        if (path[10] == '?') parse_form_kv(path + 11, probe_kv_cb, &pr);
+        if (pr.clear) {
+            vt_probe_clear(&st->sliders);
+        } else if (pr.have_idx || pr.have_val) {
+            if (!pr.have_idx || !pr.have_val) {
+                err = "need both idx and val";
+            } else {
+                int rc = vt_probe_set(&st->sliders, pr.idx, pr.mode, pr.val);
+                if (rc == -1) err = "invalid idx (0-1406), mode (set/mul/add) or val";
+                else if (rc == -2) err = "probe table full (max 8), use clear=1";
+            }
+        }
+        if (!err && (pr.clear || pr.have_idx)) {
+            vt_build_shm(&st->shm, st->cfg.preset, &st->sliders, st->auto_lod);
+            if (st->on_live_update) st->on_live_update(st);
+        }
+        if (vt_probe_to_json(&st->sliders, pj, sizeof(pj)) < 0) snprintf(pj, sizeof(pj), "[]");
+        int len = snprintf(out, sizeof(out), "{\"ok\":%s,%s%s%s\"probes\":%s}",
+                           err ? "false" : "true",
+                           err ? "\"error\":\"" : "", err ? err : "", err ? "\"," : "", pj);
         if (len > 0) {
             if (len >= (int)sizeof(out)) len = (int)sizeof(out) - 1;
             send_response(cfd, "200 OK", "application/json", out, (size_t)len);
