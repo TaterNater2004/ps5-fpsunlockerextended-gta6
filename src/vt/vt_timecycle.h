@@ -97,6 +97,14 @@ struct vt_shm {
     struct vt_shm_entry entries[VT_TC_MAX_ENTRIES]; /* +0x10 */
 };
 
+/* Live probe: set/mul/add ANY timecycle variable by index (for discovery). */
+#define VT_PROBE_MAX 8u
+struct vt_probe {
+    uint16_t idx;
+    uint16_t mode;   /* enum vt_tc_mode */
+    float    val;
+};
+
 /* User-facing live sliders (neutral values = no override on top of preset) */
 struct vt_sliders {
     float saturation;     /* 0.50 .. 1.80 (1.00 = neutral, maps to desaturation mul) */
@@ -113,6 +121,8 @@ struct vt_sliders {
     uint32_t no_edge_dark;    /* 0/1: kill postfx_grad_* top/side darkening (EXPERIMENTAL) */
     uint32_t local_exp_on;    /* 0/1: force postfx_local_exposure_enabled = 1 (EXPERIMENTAL) */
     uint32_t local_exp_off;   /* 0/1: force postfx_local_exposure_enabled = 0 (wins over on) */
+    uint32_t probe_n;
+    struct vt_probe probe[VT_PROBE_MAX];
 };
 
 extern const uint8_t VT_TC_HOOK_ORIG[7];
@@ -129,5 +139,15 @@ void vt_build_shm(struct vt_shm *shm, uint32_t preset_id,
                   const struct vt_sliders *sl, float auto_lod_mult);
 
 const char *vt_preset_name(uint32_t preset_id);
+
+/* Probe helpers. vt_probe_set returns 0 ok, -1 invalid input, -2 table full.
+ * Same idx replaces its earlier probe. */
+int  vt_probe_set(struct vt_sliders *sl, uint32_t idx, uint32_t mode, float val);
+void vt_probe_clear(struct vt_sliders *sl);
+int  vt_probe_to_json(const struct vt_sliders *sl, char *buf, size_t cap);
+
+/* Formats the variable table + live arrays as CSV. Returns bytes written, 0 if cap too small. */
+size_t vt_tc_format_csv(char *buf, size_t cap, const uint8_t *table,
+                        const float *upd, const float *rend, uint32_t n);
 
 #endif /* VT_TIMECYCLE_H */

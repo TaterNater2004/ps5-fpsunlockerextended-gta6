@@ -2,6 +2,7 @@
 #include "vt_timecycle.h"
 
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -243,6 +244,7 @@ void vt_sliders_clamp(struct vt_sliders *sl) {
     sl->no_grain      = sl->no_grain ? 1u : 0u;
     sl->no_ca         = sl->no_ca ? 1u : 0u;
     sl->no_edge_dark  = sl->no_edge_dark ? 1u : 0u;
+    if (sl->probe_n > VT_PROBE_MAX) sl->probe_n = VT_PROBE_MAX;
     sl->local_exp_on  = sl->local_exp_on ? 1u : 0u;
     sl->local_exp_off = sl->local_exp_off ? 1u : 0u;
 }
@@ -408,5 +410,77 @@ void vt_build_shm(struct vt_shm *shm, uint32_t preset_id,
         shm_push(shm, TC_POSTFX_LOCAL_EXPOSURE_EN, VT_MODE_SET, 1.0f);
     }
 
+    /* Probes go last so they win over everything above. */
+    {
+        uint32_t i;
+        for (i = 0; i < sl->probe_n && i < VT_PROBE_MAX; i++)
+            shm_push(shm, sl->probe[i].idx, sl->probe[i].mode, sl->probe[i].val);
+    }
+
     shm->enabled = (shm->count > 0u) ? 1u : 0u;
+}
+
+int vt_probe_set(struct vt_sliders *sl, uint32_t idx, uint32_t mode, float val) {
+    uint32_t i;
+    if (idx >= VT_TC_VAR_COUNT || mode > VT_MODE_ADD) return -1;
+    if (!isfinite(val) || fabsf(val) > 1000.0f) return -1;
+    for (i = 0; i < sl->probe_n && i < VT_PROBE_MAX; i++) {
+        if (sl->probe[i].idx == (uint16_t)idx) {
+            sl->probe[i].mode = (uint16_t)mode;
+            sl->probe[i].val  = val;
+            return 0;
+        }
+    }
+    if (sl->probe_n >= VT_PROBE_MAX) return -2;
+    sl->probe[sl->probe_n].idx  = (uint16_t)idx;
+    sl->probe[sl->probe_n].mode = (uint16_t)mode;
+    sl->probe[sl->probe_n].val  = val;
+    sl->probe_n++;
+    return 0;
+}
+
+void vt_probe_clear(struct vt_sliders *sl) {
+    memset(sl->probe, 0, sizeof(sl->probe));
+    sl->probe_n = 0u;
+}
+
+int vt_probe_to_json(const struct vt_sliders *sl, char *buf, size_t cap) {
+    static const char *const MODE[3] = { "set", "mul", "add" };
+    size_t off = 0;
+    uint32_t i;
+    int w = snprintf(buf, cap, "[");
+    if (w < 0 || (size_t)w >= cap) return -1;
+    off = (size_t)w;
+    for (i = 0; i < sl->probe_n && i < VT_PROBE_MAX; i++) {
+        w = snprintf(buf + off, cap - off, "%s{\"idx\":%u,\"mode\":\"%s\",\"val\":%.4f}",
+                     i ? "," : "", (unsigned)sl->probe[i].idx,
+                     MODE[sl->probe[i].mode > 2u ? 0u : sl->probe[i].mode],
+                     (double)sl->probe[i].val);
+        if (w < 0 || (size_t)w >= cap - off) return -1;
+        off += (size_t)w;
+    }
+    w = snprintf(buf + off, cap - off, "]");
+    if (w < 0 || (size_t)w >= cap - off) return -1;
+    return (int)(off + (size_t)w);
+}
+
+size_t vt_tc_format_csv(char *buf, size_t cap, const uint8_t *table,
+                        const float *upd, const float *rend, uint32_t n) {
+    size_t off;
+    uint32_t i;
+    int w = snprintf(buf, cap, "pos,w0_index,w1_hash,w2,w3,w4,w5,live_update,live_render\n");
+    if (w < 0 || (size_t)w >= cap) return 0;
+    off = (size_t)w;
+    for (i = 0; i < n; i++) {
+        uint32_t wd[6];
+        memcpy(wd, table + (size_t)i * VT_TC_TABLE_ENTRY, sizeof(wd));
+        w = snprintf(buf + off, cap - off,
+                     "%u,%08x,%08x,%08x,%08x,%08x,%08x,%.6g,%.6g\n",
+                     (unsigned)i, (unsigned)wd[0], (unsigned)wd[1], (unsigned)wd[2],
+                     (unsigned)wd[3], (unsigned)wd[4], (unsigned)wd[5],
+                     (double)upd[i], (double)rend[i]);
+        if (w < 0 || (size_t)w >= cap - off) return 0;
+        off += (size_t)w;
+    }
+    return off;
 }
