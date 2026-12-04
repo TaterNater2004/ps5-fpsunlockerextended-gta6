@@ -37,6 +37,8 @@
 #define VT_TC_SHM_RVA          0x0dc86000u  /* unused zero RW space in .bss (4 KB) */
 #define VT_TC_UPDATE_RVA       0x0d799580u  /* update-thread 1407-float array */
 #define VT_TC_RENDER_RVA       0x0d79ac40u  /* render-thread 1407-float double buffer */
+#define VT_TC_TABLE_RVA        0x09e48870u  /* 1407 x 24 B variable table: idx, joaat, default, ... (issue #20) */
+#define VT_TC_TABLE_ENTRY      24u
 #define VT_FWTIMER_FPS_RVA     0x0e76ac94u  /* fwTimer computed 1.0f / dt float */
 
 /* ViceTuner Camera FOV & Ultrawide Aspect hooks */
